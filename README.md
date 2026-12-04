@@ -127,6 +127,12 @@ every pose after it, depended on message timing at about 1e-13. Waiting for a
 newer sample makes the second case the only one. The lockstep simulation sets
 0.001 s, which needs at most the next head sample.
 
+`reliable_scans` (default false, simulation only) subscribes to the scan
+reliably and transient-local, so it needs a transient-local publisher. The
+lockstep simulation waits for every scan's quality grade, so a scan the default
+best-effort reader dropped under CPU load, or one sent before discovery matched
+the reader, stopped it.
+
 ## Warning logs
 
 Repeated scan-gap, eigensolver, geometry, queue, TF, failed-match and missing-prior

@@ -83,6 +83,10 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   // Waiting for TF this far past the stamp makes both cases the second.
   this->declare_parameter<double>("extrinsic_lookahead_s", 0.0);
   this->get_parameter("extrinsic_lookahead_s", extrinsic_lookahead_s);
+  // Simulation only: a lockstep chain waits for each scan's grade, so a scan
+  // dropped under CPU load, or sent before discovery matched, would hold the sim.
+  // Needs a transient-local scan publisher.
+  const bool reliable_scans = this->declare_parameter<bool>("reliable_scans", false);
   this->declare_parameter<double>("degraded_position_variance", 0.1 * 0.1);
   this->get_parameter("degraded_position_variance", degraded_position_variance);
   this->declare_parameter<double>("failed_variance_rate", 0.05);
@@ -131,7 +135,9 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   quality_pub = this->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(odom_topic + "/quality", 10);
   // Every scan is matched against the one before it, so queue a burst
   // (a sim running faster than real time) instead of dropping to the newest.
-  laser_sub = this->create_subscription<sensor_msgs::msg::LaserScan>(laser_scan_topic,rclcpp::QoS(rclcpp::KeepLast(10)).best_effort().durability_volatile(),
+  auto laser_qos = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort().durability_volatile();
+  if (reliable_scans) {laser_qos.keep_last(100).reliable().transient_local();}
+  laser_sub = this->create_subscription<sensor_msgs::msg::LaserScan>(laser_scan_topic,laser_qos,
       std::bind(&CLaserOdometry2DNode::LaserCallBack, this, std::placeholders::_1));
   
   if (!odom_prior_topic.empty())
