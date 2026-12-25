@@ -155,6 +155,18 @@ protected:
     for (int i = 0; i <= 70; ++i) scene(1.0 + i * 0.05, 0, 0, 0, obstacle, true, real_format);
     ASSERT_FALSE(node->references.empty());
   }
+  // The driver's compensated grid with no returns at all.
+  void blankScan(double time)
+  {
+    auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+    msg->header.stamp = stampAt(time);
+    msg->header.frame_id = "laser";
+    msg->angle_min = -M_PI;
+    msg->angle_increment = 2 * M_PI / 719;
+    msg->angle_max = static_cast<float>(M_PI);
+    msg->ranges.resize(720, std::numeric_limits<float>::infinity());
+    node->LaserCallBack(msg);
+  }
   std::unique_ptr<rf2o::CLaserOdometry2DNode> node;
   rclcpp::Node::SharedPtr listener;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr quality_sub;

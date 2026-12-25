@@ -262,6 +262,15 @@ void CLaserOdometry2DNode::drainPendingScans()
       pending_scans.pop_front();
       continue;
     }
+    // Nothing matches a blank reference, and a failed match would restore it.
+    if (!rf2o_ref.is_initialized() && std::none_of(scan->ranges.begin(), scan->ranges.end(),
+        [](float r) {return std::isfinite(r) && r > 0.f;}))
+    {
+      RF2O_WARN(warnings, get_logger(), "blank_first_scan",
+          "Waiting for a scan with returns before initializing");
+      pending_scans.pop_front();
+      continue;
+    }
     const double stamp = rclcpp::Time(scan->header.stamp).seconds();
     // Once initialized, waiting ends after 1 s of newer scans, so a stalled
     // /odom or TF stream degrades as before instead of stopping rf2o.
