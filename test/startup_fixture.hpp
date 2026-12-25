@@ -5,6 +5,10 @@
 #include <cmath>
 #include <limits>
 #include <fstream>
+#include <chrono>
+#include <memory>
+#include <thread>
+#include <vector>
 #include "rf2o_laser_odometry/CLaserOdometry2DNode.hpp"
 
 namespace rf2o_test
@@ -26,6 +30,8 @@ protected:
   static void TearDownTestSuite() { rclcpp::shutdown(); }
   void SetUp() override
   {
+    quality_sub.reset();
+    quality.clear();
     node.reset();
     rclcpp::NodeOptions options;
     options.parameter_overrides({{"init_pose_from_topic", "/odom"},
@@ -75,6 +81,33 @@ protected:
     msg->ranges.resize(720, 2.0);
     node->LaserCallBack(msg);
   }
+  // Record what the node publishes on its quality topic from here on.
+  void collectQuality()
+  {
+    listener = std::make_shared<rclcpp::Node>("quality_listener");
+    quality_sub = listener->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
+        node->quality_pub->get_topic_name(), 10,
+        [this](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr m) {quality.push_back(*m);});
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ((node->quality_pub->get_subscription_count() == 0 ||
+            quality_sub->get_publisher_count() == 0) &&
+           std::chrono::steady_clock::now() < deadline)
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_GT(node->quality_pub->get_subscription_count(), 0u);
+  }
+  // Waits for count messages, then briefly for any unexpected extra.
+  std::vector<diagnostic_msgs::msg::DiagnosticArray> takeQuality(size_t count)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (quality.size() < count && std::chrono::steady_clock::now() < deadline)
+    {
+      rclcpp::spin_some(listener);
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    rclcpp::spin_some(listener);
+    return quality;
+  }
   void referencesOn()
   {
     node->reference_scans = true;
@@ -123,6 +156,9 @@ protected:
     ASSERT_FALSE(node->references.empty());
   }
   std::unique_ptr<rf2o::CLaserOdometry2DNode> node;
+  rclcpp::Node::SharedPtr listener;
+  rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr quality_sub;
+  std::vector<diagnostic_msgs::msg::DiagnosticArray> quality;
 };
 
 }  // namespace rf2o_test
