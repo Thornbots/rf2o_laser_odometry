@@ -189,6 +189,14 @@ void CLaserOdometry2DNode::LaserCallBack(const sensor_msgs::msg::LaserScan::Shar
   if (stamp <= newest_scan_stamp ||
       (rf2o_ref.is_initialized() && !rf2o_ref.acceptsScanGeometry(*new_scan)))
     return;
+  if (!rf2o_ref.is_initialized() && !rf2o_ref.supportsGrid(*new_scan))
+  {
+    if (warnings.shouldLog("unsupported_grid"))
+      RCLCPP_ERROR(get_logger(), "Not initializing: scan bearings must increase and be centred on "
+          "zero, got min=%.9g max=%.9g increment=%.9g; no odometry until they are",
+          new_scan->angle_min, new_scan->angle_max, new_scan->angle_increment);
+    return;
+  }
   newest_scan_stamp = stamp;
   pending_scans.push_back(new_scan);
   // Bound both memory and scan-time latency while prerequisites catch up.

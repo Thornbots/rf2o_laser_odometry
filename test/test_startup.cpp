@@ -79,6 +79,56 @@ TEST_F(Startup, QueueIsBoundedAndRejectsNonmonotonicScans)
   EXPECT_EQ(node->pending_scans.size(), 1u);
 }
 
+TEST_F(Startup, OnlyCentredIncreasingGridsInitialize)
+{
+  const float pi = static_cast<float>(M_PI), nan = std::numeric_limits<float>::quiet_NaN();
+  const float step = 2 * pi / 720;
+  struct Grid {const char *name; float min, max, increment; size_t beams; bool supported;};
+  for (const Grid &g : std::vector<Grid>{
+      {"robot and sim", -pi, pi, 2 * pi / 719, 720, true},
+      // As sllidar_node computes it: pi - DEG2RAD(360.0f), in float.
+      {"driver rounding", static_cast<float>(M_PI - static_cast<float>(2 * M_PI)), pi,
+       2 * pi / 719, 720, true},
+      {"full turn, no repeated endpoint", -pi, pi - step, step, 720, true},
+      {"half turn ahead", -pi / 2, pi / 2, pi / 180, 181, true},
+      {"0 to pi", 0.0f, pi, pi / 180, 181, false},
+      {"0 to 2 pi", 0.0f, 2 * pi, 2 * pi / 719, 720, false},
+      {"two increments off", -pi, pi - 2 * step, step, 719, false},
+      {"decreasing", pi, -pi, -2 * pi / 719, 720, false},
+      {"not a number", nan, pi, 2 * pi / 719, 720, false}})
+  {
+    SCOPED_TRACE(g.name);
+    SetUp();
+    odom(1.0, 0.0);
+    odom(2.0, 0.0);
+    tf();
+    auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+    msg->header.stamp = rf2o_test::stampAt(1.5);
+    msg->header.frame_id = "laser";
+    msg->angle_min = g.min;
+    msg->angle_max = g.max;
+    msg->angle_increment = g.increment;
+    msg->ranges.resize(g.beams, 2.0f);
+    node->LaserCallBack(msg);
+    EXPECT_EQ(node->rf2o_ref.is_initialized(), g.supported);
+    EXPECT_EQ(node->warnings.events.count("unsupported_grid"), g.supported ? 0u : 1u);
+    if (!g.supported)
+    {
+      scan(1.6);  // A supported grid still initializes afterwards.
+      EXPECT_TRUE(node->rf2o_ref.is_initialized());
+      continue;
+    }
+    // The matcher's points must lie at the advertised bearings.
+    const auto &range = node->rf2o_ref.range[0];
+    for (size_t i = 0; i < g.beams; ++i)
+    {
+      const double bearing = g.min + i * static_cast<double>(g.increment);
+      ASSERT_NEAR(node->rf2o_ref.xx[0](i), range(i) * std::cos(bearing), 0.01) << i;
+      ASSERT_NEAR(node->rf2o_ref.yy[0](i), range(i) * std::sin(bearing), 0.01) << i;
+    }
+  }
+}
+
 TEST_F(Startup, QueuedGeometryChangeCannotAdvanceMatchedReference)
 {
   odom(1.0, 0.0);

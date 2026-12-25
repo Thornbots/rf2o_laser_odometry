@@ -111,6 +111,9 @@ public:
 
   bool is_initialized();
 
+  // The matcher takes bearings from the span alone, as if centred on zero.
+  static bool supportsGrid(const sensor_msgs::msg::LaserScan& scan);
+
   // Reject changes to the initialized angular grid before touching matcher state.
   bool acceptsScanGeometry(const sensor_msgs::msg::LaserScan& scan);
 

@@ -5,7 +5,9 @@ same range count, `angle_min`, `angle_increment` and `angle_max` (exact
 message values). A mismatch is skipped with a throttled warning before
 mapping ranges or updating scan history, timestamps, priors or published
 odometry. Configure the driver to provide a fixed grid; the sentry launch
-enables angle compensation for this reason.
+enables angle compensation for this reason. Bearings must increase and be
+centred on zero, to within half an increment: the matcher uses only their span.
+Any other grid logs an error and never initializes.
 
 `reference_scans` (off by default) stops a parked robot's pose integrating
 scan-to-scan match noise. Parked means `odom_prior_topic` has stayed within
