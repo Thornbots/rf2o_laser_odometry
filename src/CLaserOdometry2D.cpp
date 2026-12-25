@@ -231,6 +231,15 @@ const Pose3d& CLaserOdometry2D::getPose() const
 }
 
 
+bool CLaserOdometry2D::supportsGrid(const sensor_msgs::msg::LaserScan& scan)
+{
+  // A full turn without its repeated endpoint is off centre by half an
+  // increment, so allow one increment between the endpoints' magnitudes.
+  return scan.angle_increment > 0.f && scan.angle_max > scan.angle_min &&
+      std::abs(scan.angle_min + scan.angle_max) <= 1.01f * scan.angle_increment;
+}
+
+
 bool CLaserOdometry2D::acceptsScanGeometry(const sensor_msgs::msg::LaserScan& scan)
 {
   if (module_initialized && scan.ranges.size() == width &&
