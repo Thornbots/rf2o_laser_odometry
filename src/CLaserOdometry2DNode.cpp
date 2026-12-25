@@ -284,6 +284,7 @@ void CLaserOdometry2DNode::drainPendingScans()
     if (!setLaserPoseFromTf(overdue) && !overdue)
       return;
     pending_scans.pop_front();
+    rf2o_ref.current_scan_time = scan->header.stamp;  // Also stamps a skipped scan's grade.
     // A stale extrinsic hides how far a panning head turned, and matching or
     // seeding across that swing reads it as translation. Skip the scan like a
     // dropped one: the next fresh scan matches across the gap.
@@ -294,7 +295,6 @@ void CLaserOdometry2DNode::drainPendingScans()
                      Eigen::Vector2d::Zero(), "none");
       continue;
     }
-    rf2o_ref.current_scan_time = scan->header.stamp;
     if (rf2o_ref.first_laser_scan)
     {
       auto pose = initial_robot_pose.pose.pose;

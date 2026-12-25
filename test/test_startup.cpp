@@ -201,11 +201,19 @@ TEST_F(Startup, StalledTfSkipsOverdueScanAsStale)
   tfAt(1.0);
   scan(1.0);
   ASSERT_TRUE(node->rf2o_ref.is_initialized());
+  const auto pose = node->rf2o_ref.robot_pose_;
+  collectQuality();
   scan(1.1);
   scan(2.0);
   EXPECT_EQ(node->pending_scans.size(), 2u);
   scan(2.2);  // 1.1 is overdue and its latest extrinsic is 0.1 s old.
   EXPECT_TRUE(node->extrinsic_stale);
+  const auto grades = takeQuality(1);
+  ASSERT_EQ(grades.size(), 1u);
+  EXPECT_EQ(grades[0].status.at(0).message, "failed (extrinsic_stale)");
+  EXPECT_EQ(rclcpp::Time(grades[0].header.stamp).nanoseconds(), 1100000000);
+  EXPECT_TRUE(node->rf2o_ref.robot_pose_.isApprox(pose));
+  EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.0);
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_scan_time_.seconds(), 1.0);
   EXPECT_DOUBLE_EQ(node->matched_prior.t, 1.0);
   EXPECT_EQ(node->pending_scans.size(), 2u);
@@ -216,6 +224,27 @@ TEST_F(Startup, StalledTfSkipsOverdueScanAsStale)
   EXPECT_FALSE(node->extrinsic_stale);
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_scan_time_.seconds(), 2.2);
   EXPECT_TRUE(node->pending_scans.empty());
+}
+
+TEST_F(Startup, ConsecutiveStaleSkipsAreGradedAtTheirOwnStamps)
+{
+  node->confidence_enabled = true;
+  node->max_extrinsic_age = 0.05;
+  odom(1.0, 0.0);
+  odom(2.0, 0.0);
+  tfAt(1.0);
+  scan(1.0);
+  ASSERT_TRUE(node->rf2o_ref.is_initialized());
+  collectQuality();
+  scan(1.1);
+  scan(1.2);
+  scan(2.3);  // Makes both overdue at once.
+  const auto grades = takeQuality(2);
+  ASSERT_EQ(grades.size(), 2u);
+  EXPECT_EQ(rclcpp::Time(grades[0].header.stamp).nanoseconds(), 1100000000);
+  EXPECT_EQ(rclcpp::Time(grades[1].header.stamp).nanoseconds(), 1200000000);
+  EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.0);
+  EXPECT_DOUBLE_EQ(node->matched_prior.t, 1.0);
 }
 
 TEST_F(Startup, RejectsMalformedCustomInitUntilValidPoseArrives)
