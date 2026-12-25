@@ -93,6 +93,36 @@ TEST_F(Startup, QueuedGeometryChangeCannotAdvanceMatchedReference)
   EXPECT_DOUBLE_EQ(node->matched_prior.t, 1.5);
 }
 
+TEST_F(Startup, BlankFirstScansDoNotBecomeTheReference)
+{
+  // The first run has the robot's wheel prior, the second has none to recover with.
+  for (const char *prior : {"/odom", ""})
+  {
+    SCOPED_TRACE(prior);
+    rclcpp::NodeOptions options;
+    options.parameter_overrides({{"init_pose_from_topic", "/odom"}, {"odom_prior_topic", prior},
+                                 {"confidence_enabled", true}});
+    node = std::make_unique<rf2o::CLaserOdometry2DNode>(options);
+    odom(0.9, 0.0);
+    odom(2.0, 0.0);
+    tf();
+    for (double t : {1.0, 1.1}) blankScan(t);
+    EXPECT_FALSE(node->rf2o_ref.is_initialized());
+    EXPECT_TRUE(node->pending_scans.empty());
+    for (int i = 2; i < 6; ++i) scene(1.0 + i * 0.1, 0.0, 0.0, 0.0, false, false, true);
+    ASSERT_TRUE(node->rf2o_ref.is_initialized());
+    EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.5);
+    EXPECT_EQ(node->rf2o_ref.getMatchQuality().failure, rf2o::MatchQuality::Failure::NONE);
+    EXPECT_EQ(node->rf2o_ref.getMatchQuality().levels_solved, 5);
+    // A blank sweep mid-stream costs at most the matches that touch it.
+    blankScan(1.6);
+    for (int i = 7; i < 10; ++i) scene(1.0 + i * 0.1, 0.0, 0.0, 0.0, false, false, true);
+    EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.9);
+    EXPECT_EQ(node->rf2o_ref.getMatchQuality().failure, rf2o::MatchQuality::Failure::NONE);
+    EXPECT_NEAR(node->rf2o_ref.robot_pose_.translation().norm(), 0.0, 0.01);
+  }
+}
+
 TEST_F(Startup, WheelFallbackSpansQueueDropsAfterHistoryExpires)
 {
   node->confidence_enabled = true;

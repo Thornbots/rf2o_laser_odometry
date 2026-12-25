@@ -1,6 +1,7 @@
 # rf2o_laser_odometry
 
-The first scan fixes the matcher's angular grid. Later scans must have the
+The first scan with any returns fixes the matcher's angular grid; blank ones
+before it are skipped. Later scans must have the
 same range count, `angle_min`, `angle_increment` and `angle_max` (exact
 message values). A mismatch is skipped with a throttled warning before
 mapping ranges or updating scan history, timestamps, priors or published
