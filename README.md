@@ -85,7 +85,7 @@ there, and the robot's overrides are in `sentry_localization/config/rf2o.yaml`.
   `<odom_topic>/quality`.
 - `reference_scans`, `reference_max_offset`, `reference_still_distance`,
   `reference_still_time`, `reference_max_age` (7.5 s): parked reference anchor
-  and its limits, described below.
+  and its limits, described above.
 
 ## Scan-time startup
 
@@ -144,8 +144,8 @@ seconds per warning kind and node instance. A steady clock keeps this working
 with paused simulation time. Each log includes its lifetime `total`; suppressed
 occurrences still increment the counter. The next published `<odom_topic>/quality`
 also carries `warning_total: <id>` and `matcher_warning_total: <id>` counters.
-Stable node IDs are `scan_queue`, `tf_lookup`, `scan_gap`, `failed_match` and
-`missing_prior`; matcher IDs are `scan_geometry` and `eigensolver`. IDs remain
+Stable node IDs are `scan_queue`, `tf_lookup`, `scan_gap`, `failed_match`,
+`missing_prior`, `unsupported_grid` and `blank_first_scan`; matcher IDs are `scan_geometry` and `eigensolver`. IDs remain
 independent of message wording and printf arguments.
 
 The default-off regression replays 201 noisy scans with translation and a
