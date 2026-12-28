@@ -85,9 +85,12 @@ public:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr      initPose_sub;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr      odom_prior_sub;
 
-  // Recent odom_prior_topic poses (stamp s, x, y, yaw), oldest first.
-  struct OdomSample { double t, x, y, yaw; };
+  // Recent odom_prior_topic poses (stamp s, x, y, yaw, speed), oldest first.
+  struct OdomSample { double t, x, y, yaw, speed = 0.0; };
   std::deque<OdomSample>                                        odom_prior_buf;
+  bool reject_odom_steps = true;
+  bool odom_restarted = false;  // until a scan is accepted with the new odometry
+  static bool odomStepped(const OdomSample &a, const OdomSample &b);
   bool odomPriorAt(double t, OdomSample &out) const;
   bool setOdomPrior();
   void drainPendingScans();
@@ -111,7 +114,7 @@ public:
   double              reference_still_distance;  // m odom may wander while parked
   double              reference_still_time;   // s odom must stay put first
   double              reference_max_age;      // s before refreshing the parked anchor
-  OdomSample          still_odom{0, 0, 0, 0};
+  OdomSample          still_odom{};
   double              still_since = -1.0;     // s; -1 without odom
   std::vector<Reference>                                        references;
   bool parked();
