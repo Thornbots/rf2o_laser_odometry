@@ -111,6 +111,7 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
                            reference_still_distance, reference_still_time, reference_max_age})
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
       throw std::invalid_argument("reference tolerances must be finite and positive");
+  reject_odom_steps = declare_parameter<bool>("reject_odom_steps", true);
   // Only an applied check may reject a match inside rf2o; otherwise the
   // quality topic reports what would have happened.
   if (confidence_enabled)
@@ -241,6 +242,7 @@ void CLaserOdometry2DNode::resetClockHistory(double stamp)
   references.clear();
   still_since = -1.0;
   have_matched_prior = false;
+  odom_restarted = false;
   has_odom_prior = false;
   odom_prior_increment = Pose3d::Identity();
   rf2o_ref.first_laser_scan = true;
@@ -257,6 +259,15 @@ void CLaserOdometry2DNode::drainPendingScans()
   while (GT_pose_initialized && !pending_scans.empty())
   {
     const auto scan = pending_scans.front();
+    const double stamp = rclcpp::Time(scan->header.stamp).seconds();
+    // Scans from before a new odometry origin run without a prior. Across a
+    // longer gap that match could settle metres off, so resume from the held pose.
+    const bool before_origin = odom_restarted && stamp < odom_prior_buf.front().t;
+    if (odom_restarted && stamp - rf2o_ref.last_odom_time.seconds() > 0.5)
+    {
+      rf2o_ref.first_laser_scan = true;
+      rf2o_ref.module_initialized = false;
+    }
     if (rf2o_ref.is_initialized() && !rf2o_ref.acceptsScanGeometry(*scan))
     {
       pending_scans.pop_front();
@@ -271,7 +282,6 @@ void CLaserOdometry2DNode::drainPendingScans()
       pending_scans.pop_front();
       continue;
     }
-    const double stamp = rclcpp::Time(scan->header.stamp).seconds();
     // Once initialized, waiting ends after 1 s of newer scans, so a stalled
     // /odom or TF stream degrades as before instead of stopping rf2o.
     // Sim startup stalls both for ~0.6 s; giving up sooner seeds the next
@@ -281,7 +291,7 @@ void CLaserOdometry2DNode::drainPendingScans()
          rclcpp::Time(scan->header.stamp)).seconds() > 1.0;
     OdomSample prior{};
     const bool have_prior = !odom_prior_topic.empty() && odomPriorAt(stamp, prior);
-    if (!odom_prior_topic.empty() && !have_prior)
+    if (!odom_prior_topic.empty() && !have_prior && !before_origin)
     {
       if (!odom_prior_buf.empty() && stamp < odom_prior_buf.front().t)
       {
@@ -349,6 +359,7 @@ void CLaserOdometry2DNode::drainPendingScans()
     {
       matched_prior = prior;
       have_matched_prior = have_prior;
+      odom_restarted = odom_restarted && !have_prior;
     }
   }
 }
@@ -627,9 +638,11 @@ void CLaserOdometry2DNode::odomPriorCallBack(const nav_msgs::msg::Odometry::Shar
   s.x = msg->pose.pose.position.x;
   s.y = msg->pose.pose.position.y;
   s.yaw = tf2::getYaw(msg->pose.pose.orientation);
+  s.speed = std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y);
   if (!std::isfinite(s.t) || !std::isfinite(s.x) ||
       !std::isfinite(s.y) || !std::isfinite(s.yaw))
     return;
+  if (!std::isfinite(s.speed)) s.speed = 0.0;
   if (retiredClockStamp(s.t))
     return;
   if (!odom_prior_buf.empty())
@@ -643,11 +656,40 @@ void CLaserOdometry2DNode::odomPriorCallBack(const nav_msgs::msg::Odometry::Shar
       return;  // duplicate stamp
     if (s.t < odom_prior_buf.back().t)
       return;  // Reject reordered data without changing the reference history.
+    if (reject_odom_steps && odomStepped(odom_prior_buf.back(), s))
+    {
+      RF2O_WARN(warnings, get_logger(), "odom_step", "%s stepped %.2f m in %.3f s, not motion; "
+        "continuing from the new origin", odom_prior_topic.c_str(),
+        std::hypot(s.x - odom_prior_buf.back().x, s.y - odom_prior_buf.back().y),
+        s.t - odom_prior_buf.back().t);
+      odom_prior_buf.clear();
+      references.clear();
+      still_since = -1.0;
+      have_matched_prior = false;
+      odom_restarted = true;
+    }
   }
   odom_prior_buf.push_back(s);
   while (odom_prior_buf.size() > 2 && odom_prior_buf.back().t - odom_prior_buf.front().t > 2.0)
     odom_prior_buf.pop_front();
   drainPendingScans();
+}
+
+
+/**
+ * Whether going from a to b is a new odometry origin, not motion: a restart at
+ * zero after a silence, or more than the reported speed and the tyres' grip
+ * can cover. See README.md.
+ */
+bool CLaserOdometry2DNode::odomStepped(const OdomSample &a, const OdomSample &b)
+{
+  constexpr double max_hold = 0.5;    // s the MCB may send one position as live
+  constexpr double max_accel = 8.83;  // m/s^2, sentry COF_WHEEL 0.9 g
+  const double step = std::hypot(b.x - a.x, b.y - a.y);
+  if (b.t - a.t >= max_hold && std::hypot(b.x, b.y) < 0.05)
+    return step > 0.1;
+  const double span = b.t - a.t + max_hold;
+  return step > std::max(a.speed, b.speed) * span + max_accel * span * span / 4.0;
 }
 
 
