@@ -83,6 +83,8 @@ there, and the robot's overrides are in `sentry_localization/config/rf2o.yaml`.
   `failed_variance_rate`, `max_failed_variance`, and `recovery_matches`
   control uncertainty during degradation and recovery. Diagnostics appear on
   `<odom_topic>/quality`.
+- `max_good_speed` (0: off): keep a match between `max_speed` and this speed if
+  every other check grades it good; otherwise it fails as before.
 - `reject_odom_steps`: see [odometry restarts](#odometry-restarts).
 - `reference_scans`, `reference_max_offset`, `reference_still_distance`,
   `reference_still_time`, `reference_max_age` (7.5 s): parked reference anchor

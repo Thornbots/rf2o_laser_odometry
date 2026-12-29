@@ -78,7 +78,7 @@ if(BUILD_TESTING)
   ament_target_dependencies(rf2o_node_test ${DEPENDENCIES})
   target_link_libraries(rf2o_node_test ${PROJECT_NAME})
   foreach(test_name test_startup test_reference_motion test_reference_lifecycle test_clock_reset
-      test_odom_reset)
+      test_odom_reset test_fast_match)
     ament_add_gtest(${test_name} test/${test_name}.cpp TIMEOUT 120)
     target_compile_definitions(${test_name} PRIVATE RF2O_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test")
     target_link_libraries(${test_name} rf2o_node_test)
