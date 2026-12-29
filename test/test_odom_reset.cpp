@@ -214,7 +214,7 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
       return u < 0.0 ? 0.0 : std::max(0.0, 3.0 - 8.83 * u);
     };
   Drive & hit = drives["collision reversing 5.25 m/s"];
-  hit.end = 2.0;
+  hit.end = 2.3;  // stays inside the field
   hit.x = [](double t) {return -4.0 + 5.25 * (t < 1.0 ? t : 2.0 - t);};
   hit.v = [](double) {return 5.25;};
   Drive & slip = drives["odometry reading half the motion"] = fast;

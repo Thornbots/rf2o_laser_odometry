@@ -146,8 +146,10 @@ instead, so motion no scan saw is lost until AMCL corrects it. Each restart
 logs `/odom stepped` and counts as `odom_step`.
 
 Not detected: a restart after under 0.5 s of silence whose step stays inside the second limit
-(0.6 m parked without a gap, 3 m at 2 m/s after 0.3 s), and real motion that ends
-within 5 cm of raw zero after 0.5 s or more of silence reads as a restart.
+(0.6 m parked without a gap, 3 m at 2 m/s after 0.3 s); and a restart after a longer
+silence whose first message is already 5 cm or more from raw zero, as when the robot was
+still rolling, because the second limit alone allows 8 m after 1 s at 2 m/s. Real motion
+that ends within 5 cm of raw zero after 0.5 s or more of silence reads as a restart.
 
 ## Extrinsic lookahead
 
