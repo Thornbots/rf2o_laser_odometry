@@ -58,6 +58,7 @@ public:
   double              fail_valid_fraction;    // below: failed
   double              max_match_sigma;        // m, per axis; above: degraded
   double              max_speed;              // m/s; above: failed
+  double              max_good_speed;         // m/s; a good match may read up to this; 0: max_speed
   double              max_extrinsic_age;      // s the latest extrinsic may trail the scan
   double              extrinsic_lookahead_s = 0.0;  // sim: wait for TF this far past the scan stamp
   double              degraded_position_variance;  // m^2, added per weak axis
@@ -124,6 +125,7 @@ public:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr         odom_pub;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr quality_pub;
 
+  static Eigen::Vector2d matchSigma(const MatchQuality &q);
   Tier classify(bool solved, const MatchQuality &q, const Eigen::Vector2d &sigma,
                 std::string &reason) const;
   void publishQuality(Tier tier, const std::string &reason, const MatchQuality &q,

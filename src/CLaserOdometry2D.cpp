@@ -470,7 +470,8 @@ bool CLaserOdometry2D::match(const sensor_msgs::msg::LaserScan& scan)
       quality_.failure = MatchQuality::Failure::EIGENSOLVER;
       return false;
     }
-    if (max_speed > 0.0 && quality_.speed > max_speed)
+    if (max_speed > 0.0 && quality_.speed > max_speed &&
+        !(quality_.speed <= max_good_speed && accept_fast && accept_fast(quality_)))
     {
       quality_.failure = MatchQuality::Failure::IMPLAUSIBLE_SPEED;
       return false;

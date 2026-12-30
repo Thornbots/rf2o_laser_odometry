@@ -21,6 +21,7 @@
 // std header
 #include <iostream>
 #include <fstream>
+#include <functional>
 #include <numeric>
 // ROS headers
 #include <rclcpp/rclcpp.hpp>
@@ -148,6 +149,9 @@ public:
   // A match whose robot translation over the scan gap exceeds this is
   // rejected as IMPLAUSIBLE_SPEED. 0 disables the check.
   double max_speed = 0.0;
+  // A match over max_speed is kept up to this speed if accept_fast agrees; 0: never.
+  double max_good_speed = 0.0;
+  std::function<bool(const MatchQuality &)> accept_fast;
   // A scan whose finest level has fewer valid points than this fraction is
   // rejected as FEW_POINTS. 0 disables the check.
   double fail_valid_fraction = 0.0;

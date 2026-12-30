@@ -75,6 +75,7 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   this->get_parameter("max_match_sigma", max_match_sigma);
   this->declare_parameter<double>("max_speed", 6.0);
   this->get_parameter("max_speed", max_speed);
+  max_good_speed = declare_parameter<double>("max_good_speed", 0.0);
   this->declare_parameter<double>("max_extrinsic_age", 0.1);
   this->get_parameter("max_extrinsic_age", max_extrinsic_age);
   // Simulation only (0 = off). A scan stamped exactly on a TF sample is
@@ -118,6 +119,11 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   {
     rf2o_ref.fail_valid_fraction = fail_valid_fraction;
     rf2o_ref.max_speed = max_speed;
+    rf2o_ref.max_good_speed = max_good_speed;
+    rf2o_ref.accept_fast = [this](const MatchQuality &q) {
+      std::string reason;
+      return classify(true, q, matchSigma(q), reason) == Tier::GOOD;
+    };
   }
 
   // Init Publishers and Subscribers
@@ -551,6 +557,14 @@ void CLaserOdometry2DNode::process()
 }
 
 
+/** Per-axis std-dev of a match's x/y covariance, laser frame. */
+Eigen::Vector2d CLaserOdometry2DNode::matchSigma(const MatchQuality &q)
+{
+  const Eigen::Matrix2d cov = q.cov.topLeftCorner<2, 2>().cast<double>();
+  return Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d>(cov).eigenvalues().cwiseMax(0.0).cwiseSqrt();
+}
+
+
 /**
  * Grade a match from the matcher's own evidence; /odom is never compared
  * against, so wheel slip can't lower confidence. reason names every
@@ -570,7 +584,7 @@ CLaserOdometry2DNode::Tier CLaserOdometry2DNode::classify(
     reason = "few_points";  // only reachable with confidence off
     return Tier::FAILED;
   }
-  if (max_speed > 0.0 && q.speed > max_speed)
+  if (max_speed > 0.0 && q.speed > std::max(max_speed, max_good_speed))
   {
     reason = "implausible_speed";  // likewise
     return Tier::FAILED;
@@ -585,6 +599,11 @@ CLaserOdometry2DNode::Tier CLaserOdometry2DNode::classify(
   reason.clear();
   for (const auto &w : why)
     reason += (reason.empty() ? "" : ",") + w;
+  if (!why.empty() && max_speed > 0.0 && q.speed > max_speed)
+  {
+    reason = "implausible_speed," + reason;
+    return Tier::FAILED;
+  }
   return why.empty() ? Tier::GOOD : Tier::DEGRADED;
 }
 
