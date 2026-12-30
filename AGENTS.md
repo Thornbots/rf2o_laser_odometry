@@ -1,27 +1,11 @@
 # rf2o_laser_odometry
 
-Follow [workspace rules](../AGENTS.md) and [CI](../docs/CI.md).
-Keep the diff to [upstream](README.md) small. Its range-flow paper is the
-algorithm reference. Read [Sentry tuning rationale](../sentry_localization/README.md#notes)
-before changing the estimator.
+Fork of MAPIRlab's rf2o: keep the diff to upstream small, and leave upstream's comments and formatting alone.
+Read the [README](README.md) before changing matching or grading. The robot's values are in
+`../sentry_localization/config/rf2o.yaml`.
 
-## Scope
-
-Own scan odometry and match grading. `sentry_localization` owns fusion/tuning
-and `odom->root`; `thornbots_pkg` supplies the filtered scan.
-Preserve the intentional upstream diffs: live head extrinsics, per-scan
-callback matching at scan stamps, real covariances, `fixed_heading`,
-`odom_prior_topic`, parked reference scans, no republish after a failed match, and grading from matcher
-evidence, never agreement with the wheel-odometry prior.
-Parameter values live in source and `../sentry_localization/config/rf2o.yaml`.
-
-## Testing
-
-Use noisy synthetic scans: identical noiseless scans yield zero derivatives
-and NaN weights. See `test/test_match_quality.cpp` and
-[quality recording](../sim/README.md#more-on-the-tests).
-
-## Open
-
-Software commitments: [ROADMAP](../docs/ROADMAP.md#additional-mini-work).
-Physical validation: [ROBOT_TESTS](../docs/ROBOT_TESTS.md#parked-localization).
+- These differences from upstream are deliberate: live head extrinsics, matching at scan stamps, real
+  covariances, `fixed_heading`, `odom_prior_topic`, parked reference scans, restart detection, and nothing
+  republished after a failed match.
+- Grade matches only on the matcher's evidence, never on agreement with wheel odometry: wheels slip.
+- Tests need noisy synthetic scans. Identical noiseless scans give zero derivatives and NaN weights.

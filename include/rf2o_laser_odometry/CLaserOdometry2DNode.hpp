@@ -37,9 +37,7 @@ public:
   bool                publish_tf;
   rclcpp::Time        last_scan_stamp{0, 0, RCL_ROS_TIME};
   double              min_scan_gap = 0.0;
-  // Reported measurement uncertainty (variances, not standard deviations)
-  // for the published Odometry. Left at zero these read as "infinitely
-  // certain" to any downstream Kalman filter -- see publish().
+  // Variances, not standard deviations.
   double              position_covariance;
   double              yaw_covariance;
   double              linear_velocity_covariance;
@@ -51,21 +49,19 @@ public:
   std::string         init_pose_from_topic;
   std::string         odom_prior_topic;
 
-  // Match confidence; see README.md. Signals are always computed and
-  // published on <odom_topic>/quality; confidence_enabled applies them.
   bool                confidence_enabled;
-  double              min_valid_fraction;     // below: degraded
-  double              fail_valid_fraction;    // below: failed
-  double              max_match_sigma;        // m, per axis; above: degraded
-  double              max_speed;              // m/s; above: failed
-  double              max_good_speed;         // m/s; a good match may read up to this; 0: max_speed
-  double              max_extrinsic_age;      // s the latest extrinsic may trail the scan
-  double              extrinsic_lookahead_s = 0.0;  // sim: wait for TF this far past the scan stamp
-  double              degraded_position_variance;  // m^2, added per weak axis
-  double              failed_variance_rate;   // m^2/s while failed
-  double              max_failed_variance;    // m^2 cap
-  int                 recovery_matches;       // good matches to shed it
-  double              failed_extra = 0.0;     // current added variance, m^2
+  double              min_valid_fraction;
+  double              fail_valid_fraction;
+  double              max_match_sigma;        // m
+  double              max_speed;              // m/s
+  double              max_good_speed;         // m/s; 0: off
+  double              max_extrinsic_age;      // s
+  double              extrinsic_lookahead_s = 0.0;  // s, simulation only
+  double              degraded_position_variance;  // m^2
+  double              failed_variance_rate;   // m^2/s
+  double              max_failed_variance;    // m^2
+  int                 recovery_matches;
+  double              failed_extra = 0.0;     // m^2
   rclcpp::Time        last_failed_scan_stamp{0, 0, RCL_ROS_TIME};
   double              recovery_step = 0.0;
   bool                extrinsic_stale = false;
@@ -86,7 +82,7 @@ public:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr      initPose_sub;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr      odom_prior_sub;
 
-  // Recent odom_prior_topic poses (stamp s, x, y, yaw, speed), oldest first.
+  // s, m, m, rad, m/s
   struct OdomSample { double t, x, y, yaw, speed = 0.0; };
   std::deque<OdomSample>                                        odom_prior_buf;
   bool reject_odom_steps = true;
@@ -107,14 +103,12 @@ public:
   OdomSample matched_prior{};
   bool have_matched_prior = false;
 
-  // Reference scans; see README.md. Each keeps the odom prior and robot
-  // position at its stamp, to seed matches and drop it once the robot moves.
   struct Reference { ReferenceScan scan; OdomSample odom; Eigen::Vector2d robot_xy; };
   bool                reference_scans;
-  double              reference_max_offset;   // m rf2o may move from one
-  double              reference_still_distance;  // m odom may wander while parked
-  double              reference_still_time;   // s odom must stay put first
-  double              reference_max_age;      // s before refreshing the parked anchor
+  double              reference_max_offset;   // m
+  double              reference_still_distance;  // m
+  double              reference_still_time;   // s
+  double              reference_max_age;      // s
   OdomSample          still_odom{};
   double              still_since = -1.0;     // s; -1 without odom
   std::vector<Reference>                                        references;
@@ -137,4 +131,4 @@ public:
   void odomPriorCallBack(const nav_msgs::msg::Odometry::SharedPtr msg);
 };
 
-}  // namespace rf2o
+}

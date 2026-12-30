@@ -114,11 +114,10 @@ TEST_F(Startup, OnlyCentredIncreasingGridsInitialize)
     EXPECT_EQ(node->warnings.events.count("unsupported_grid"), g.supported ? 0u : 1u);
     if (!g.supported)
     {
-      scan(1.6);  // A supported grid still initializes afterwards.
+      scan(1.6);
       EXPECT_TRUE(node->rf2o_ref.is_initialized());
       continue;
     }
-    // The matcher's points must lie at the advertised bearings.
     const auto &range = node->rf2o_ref.range[0];
     for (size_t i = 0; i < g.beams; ++i)
     {
@@ -145,7 +144,6 @@ TEST_F(Startup, QueuedGeometryChangeCannotAdvanceMatchedReference)
 
 TEST_F(Startup, BlankFirstScansDoNotBecomeTheReference)
 {
-  // The first run has the robot's wheel prior, the second has none to recover with.
   for (const char *prior : {"/odom", ""})
   {
     SCOPED_TRACE(prior);
@@ -164,7 +162,6 @@ TEST_F(Startup, BlankFirstScansDoNotBecomeTheReference)
     EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.5);
     EXPECT_EQ(node->rf2o_ref.getMatchQuality().failure, rf2o::MatchQuality::Failure::NONE);
     EXPECT_EQ(node->rf2o_ref.getMatchQuality().levels_solved, 5);
-    // A blank sweep mid-stream costs at most the matches that touch it.
     blankScan(1.6);
     for (int i = 7; i < 10; ++i) scene(1.0 + i * 0.1, 0.0, 0.0, 0.0, false, false, true);
     EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.9);
@@ -182,7 +179,7 @@ TEST_F(Startup, WheelFallbackSpansQueueDropsAfterHistoryExpires)
   odom(2.0, 1.0);
   odom(4.0, 3.0);
   ASSERT_GT(node->odom_prior_buf.front().t, 1.0);
-  scan(4.0);  // First match has no usable previous pyramid: wheel fallback.
+  scan(4.0);
   EXPECT_TRUE(node->has_odom_prior);
   EXPECT_NEAR(node->rf2o_ref.robot_pose_.translation().x(), 3.0, 1e-6);
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 4.0);
@@ -197,7 +194,7 @@ TEST_F(Startup, StalledOdomStopsBlockingOnceANewerScanQueues)
   odom(1.1, 0.1);
   scan(1.1);
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_scan_time_.seconds(), 1.1);
-  scan(1.2);  // /odom stops: waits for 1 s of newer scans.
+  scan(1.2);
   scan(2.2);
   EXPECT_EQ(node->pending_scans.size(), 2u);
   scan(2.3);
@@ -242,7 +239,6 @@ TEST_F(Startup, MovingHeadTimeoutFailureRetainsReferenceAndRecoversFullDisplacem
   const auto pose = node->rf2o_ref.laser_pose_;
   const auto head = node->rf2o_ref.laser_pose_on_robot_prev_;
   scan(1.1);
-  // Force NO_LEVELS while the base/head move and odometry is stalled.
   node->pending_scans.back()->ranges.assign(720, std::numeric_limits<float>::infinity());
   scan(1.2);
   node->pending_scans.back()->ranges.assign(720, std::numeric_limits<float>::infinity());
@@ -260,7 +256,6 @@ TEST_F(Startup, MovingHeadTimeoutFailureRetainsReferenceAndRecoversFullDisplacem
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.0);
   EXPECT_DOUBLE_EQ(node->matched_prior.t, 1.0);
   EXPECT_NEAR(node->failed_extra, 0.2 * node->failed_variance_rate, 1e-9);
-  // Another failure must retain the same reference, including after history expires.
   node->pending_scans.front()->ranges.assign(720, std::numeric_limits<float>::infinity());
   scan(2.5);
   node->pending_scans.back()->ranges.assign(720, std::numeric_limits<float>::infinity());
@@ -286,7 +281,7 @@ TEST_F(Startup, StalledTfSkipsOverdueScanAsStale)
   scan(1.1);
   scan(2.0);
   EXPECT_EQ(node->pending_scans.size(), 2u);
-  scan(2.2);  // 1.1 is overdue and its latest extrinsic is 0.1 s old.
+  scan(2.2);
   EXPECT_TRUE(node->extrinsic_stale);
   const auto grades = takeQuality(1);
   ASSERT_EQ(grades.size(), 1u);
@@ -318,7 +313,7 @@ TEST_F(Startup, ConsecutiveStaleSkipsAreGradedAtTheirOwnStamps)
   collectQuality();
   scan(1.1);
   scan(1.2);
-  scan(2.3);  // Makes both overdue at once.
+  scan(2.3);
   const auto grades = takeQuality(2);
   ASSERT_EQ(grades.size(), 2u);
   EXPECT_EQ(rclcpp::Time(grades[0].header.stamp).nanoseconds(), 1100000000);
@@ -386,7 +381,7 @@ TEST_F(Startup, DropsScansOlderThanHistoryAndRejectsReorderedOdom)
   ASSERT_EQ(node->odom_prior_buf.size(), 1u);
   EXPECT_DOUBLE_EQ(node->odom_prior_buf.front().x, 2.0);
 }
-}  // namespace
+}
 
 TEST(WarningCounts, SuppressedEventsAndInstances)
 {

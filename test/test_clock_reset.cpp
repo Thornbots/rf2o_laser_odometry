@@ -8,7 +8,7 @@ TEST_F(Startup, RecoveredOdomCanCoverAnUncachedAcceptedScan)
 {
   scene(1.0);
   scene(1.05);
-  node->have_matched_prior = false;  // Accepted while odom was overdue.
+  node->have_matched_prior = false;
   odom(1.1, 0.01);
   node->rf2o_ref.current_scan_time = rclcpp::Time(int64_t{1100000000}, RCL_ROS_TIME);
   EXPECT_TRUE(node->setOdomPrior());
@@ -26,8 +26,6 @@ TEST_F(Startup, BackwardClockJumpResetsAndResumes)
     const auto pose = node->rf2o_ref.robot_pose_;
     scene(1.0, 0.15, 5.0);
     EXPECT_TRUE(node->rf2o_ref.robot_pose_.isApprox(pose, 1e-9));
-    // Both delayed old-epoch streams must be rejected before they can
-    // poison their high-water marks and trigger a second reset.
     odom(24.5, 2.0);
     scan(24.5);
     scene(1.05, 0.15, 5.0);
@@ -113,4 +111,4 @@ TEST_F(Startup, ClockResetRetainsStaticExtrinsics)
   EXPECT_DOUBLE_EQ(node->rf2o_ref.last_odom_time.seconds(), 1.0);
 }
 
-}  // namespace
+}

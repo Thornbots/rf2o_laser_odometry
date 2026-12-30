@@ -17,8 +17,7 @@ constexpr float kAngleMin = -M_PI;
 constexpr float kAngleIncrement = 2 * M_PI / 720;
 constexpr float kAngleSpan = 719 * kAngleIncrement;
 constexpr float kAngleMax = kAngleMin + kAngleSpan;
-// Nearest nanosecond: truncating t*1e9 is off by 1 ns whenever t is a hair
-// under its decimal value, which depends on FMA contraction (aarch64 vs x86-64).
+// Round, never truncate: t * 1e9 can be 1 ns off, depending on FMA contraction.
 inline rclcpp::Time stampAt(double seconds)
 {
   return rclcpp::Time(std::llround(seconds * 1e9));
@@ -81,7 +80,6 @@ protected:
     msg->ranges.resize(720, 2.0);
     node->LaserCallBack(msg);
   }
-  // Record what the node publishes on its quality topic from here on.
   void collectQuality()
   {
     listener = std::make_shared<rclcpp::Node>("quality_listener");
@@ -95,7 +93,6 @@ protected:
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     ASSERT_GT(node->quality_pub->get_subscription_count(), 0u);
   }
-  // Waits for count messages, then briefly for any unexpected extra.
   std::vector<diagnostic_msgs::msg::DiagnosticArray> takeQuality(size_t count)
   {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -124,9 +121,8 @@ protected:
     msg->header.stamp = stampAt(t);
     msg->header.frame_id = "laser";
     msg->angle_min = -M_PI;
-    // A2M8 angle compensation includes both -pi and +pi endpoints.
     msg->angle_increment = 2 * M_PI / (real_format ? 719 : 720);
-    // Keep the angular grid identical across compiler inlining/FMA choices.
+    // One constant: the grid must not vary with inlining or FMA.
     msg->angle_max = real_format ? static_cast<float>(M_PI)
                                  : kAngleMax;
     msg->range_min = 0.1;
@@ -155,7 +151,6 @@ protected:
     for (int i = 0; i <= 70; ++i) scene(1.0 + i * 0.05, 0, 0, 0, obstacle, true, real_format);
     ASSERT_FALSE(node->references.empty());
   }
-  // The driver's compensated grid with no returns at all.
   void blankScan(double time)
   {
     auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
@@ -173,4 +168,4 @@ protected:
   std::vector<diagnostic_msgs::msg::DiagnosticArray> quality;
 };
 
-}  // namespace rf2o_test
+}
