@@ -38,22 +38,11 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   this->get_parameter("publish_tf", publish_tf);
   this->declare_parameter<std::string>("init_pose_from_topic", "/base_pose_ground_truth");
   this->get_parameter("init_pose_from_topic", init_pose_from_topic);
-  // true: the robot's yaw stays at its initial value (holonomic chassis
-  // with a fixed heading); rf2o still solves for rotation, only the
-  // accumulated heading is pinned.
   this->declare_parameter<bool>("fixed_heading", false);
   this->get_parameter("fixed_heading", rf2o_ref.fixed_heading);
-  // Non-empty: seed each match with this Odometry topic's motion between
-  // the two scans, in place of rf2o's constant-velocity guess, which reads
-  // "stopped" at the start of every move and pulls the match short.
   this->declare_parameter<std::string>("odom_prior_topic", "");
   this->get_parameter("odom_prior_topic", odom_prior_topic);
 
-  // Measurement uncertainty reported on the published Odometry (see
-  // publish()). Defaults assume scan matching is noisier than wheel
-  // encoders: 0.02m position and 0.05rad yaw standard deviation, squared
-  // here into variances. Tune per robot/sensor via parameters rather than
-  // editing these.
   this->declare_parameter<double>("position_covariance", 0.02 * 0.02);
   this->get_parameter("position_covariance", position_covariance);
   this->declare_parameter<double>("yaw_covariance", 0.05 * 0.05);
@@ -63,8 +52,6 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   this->declare_parameter<double>("angular_velocity_covariance", 0.1 * 0.1);
   this->get_parameter("angular_velocity_covariance", angular_velocity_covariance);
 
-  // Match confidence. Off by default (upstream behaviour); the quality
-  // topic is published either way. sentry_localization's rf2o.yaml has the tuned values.
   this->declare_parameter<bool>("confidence_enabled", false);
   this->get_parameter("confidence_enabled", confidence_enabled);
   this->declare_parameter<double>("min_valid_fraction", 0.5);
@@ -78,15 +65,8 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   max_good_speed = declare_parameter<double>("max_good_speed", 0.0);
   this->declare_parameter<double>("max_extrinsic_age", 0.1);
   this->get_parameter("max_extrinsic_age", max_extrinsic_age);
-  // Simulation only (0 = off). A scan stamped exactly on a TF sample is
-  // looked up exactly if no newer sample has arrived, but slerped at ratio 0
-  // (1 ulp off) if one has, so the extrinsic depended on message timing.
-  // Waiting for TF this far past the stamp makes both cases the second.
   this->declare_parameter<double>("extrinsic_lookahead_s", 0.0);
   this->get_parameter("extrinsic_lookahead_s", extrinsic_lookahead_s);
-  // Simulation only: a lockstep chain waits for each scan's grade, so a scan
-  // dropped under CPU load, or sent before discovery matched, would hold the sim.
-  // Needs a transient-local scan publisher.
   const bool reliable_scans = this->declare_parameter<bool>("reliable_scans", false);
   this->declare_parameter<double>("degraded_position_variance", 0.1 * 0.1);
   this->get_parameter("degraded_position_variance", degraded_position_variance);
@@ -96,9 +76,6 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   this->get_parameter("max_failed_variance", max_failed_variance);
   this->declare_parameter<int>("recovery_matches", 20);
   this->get_parameter("recovery_matches", recovery_matches);
-  // Match a parked robot's scans against one anchor scan per park, so
-  // scan-match noise stops integrating while it stays put. Parked:
-  // odom within reference_still_distance for reference_still_time.
   this->declare_parameter<bool>("reference_scans", false);
   this->get_parameter("reference_scans", reference_scans);
   this->declare_parameter<double>("reference_max_offset", 0.02);
@@ -113,8 +90,6 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
     if (!std::isfinite(tolerance) || tolerance <= 0.0)
       throw std::invalid_argument("reference tolerances must be finite and positive");
   reject_odom_steps = declare_parameter<bool>("reject_odom_steps", true);
-  // Only an applied check may reject a match inside rf2o; otherwise the
-  // quality topic reports what would have happened.
   if (confidence_enabled)
   {
     rf2o_ref.fail_valid_fraction = fail_valid_fraction;
@@ -130,9 +105,7 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   //---------------------------------
   buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
 #ifdef RF2O_NODE_TEST
-  // Tests feed buffer_ directly. The default listener thread can lose the
-  // executor cancel() sent by a node destroyed before it starts spinning, so
-  // ~TransformListener() joins forever (seen under CPU load in CI).
+  // The default listener thread can miss a cancel() sent before it spins, and then never joins.
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*buffer_, this, false);
 #else
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*buffer_);
@@ -140,8 +113,7 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
   odom_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(this);
   odom_pub  = this->create_publisher<nav_msgs::msg::Odometry>(odom_topic, 5);
   quality_pub = this->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(odom_topic + "/quality", 10);
-  // Every scan is matched against the one before it, so queue a burst
-  // (a sim running faster than real time) instead of dropping to the newest.
+  // Not depth 1: skipping to the newest scan loses the matches between.
   auto laser_qos = rclcpp::QoS(rclcpp::KeepLast(10)).best_effort().durability_volatile();
   if (reliable_scans) {laser_qos.keep_last(100).reliable().transient_local();}
   laser_sub = this->create_subscription<sensor_msgs::msg::LaserScan>(laser_scan_topic,laser_qos,
@@ -181,11 +153,6 @@ CLaserOdometry2DNode::CLaserOdometry2DNode(const rclcpp::NodeOptions &options)
 }
 
 
-/**
- * Matches every scan against the previous one as it arrives, so the node
- * keeps pace with the scan stream in any clock (a sim at 10x real time
- * included). The first scan initializes the module instead.
-*/
 void CLaserOdometry2DNode::LaserCallBack(const sensor_msgs::msg::LaserScan::SharedPtr new_scan)
 {
   const int64_t stamp = rclcpp::Time(new_scan->header.stamp).nanoseconds();
@@ -206,7 +173,6 @@ void CLaserOdometry2DNode::LaserCallBack(const sensor_msgs::msg::LaserScan::Shar
   }
   newest_scan_stamp = stamp;
   pending_scans.push_back(new_scan);
-  // Bound both memory and scan-time latency while prerequisites catch up.
   while (pending_scans.size() > 100 ||
       (rclcpp::Time(pending_scans.back()->header.stamp) -
        rclcpp::Time(pending_scans.front()->header.stamp)).seconds() > 2.0)
@@ -221,9 +187,6 @@ void CLaserOdometry2DNode::LaserCallBack(const sensor_msgs::msg::LaserScan::Shar
 
 bool CLaserOdometry2DNode::retiredClockStamp(double stamp)
 {
-  // During a rewind, delayed messages from the old epoch can look like a
-  // forward jump, followed by another rewind. Bound new stamps by clock
-  // progress from the reset, with the same 1 s tolerance as reset detection.
   if (reset_stamp < 0.0)
     return false;
   const auto now = get_clock()->now();
@@ -259,15 +222,13 @@ void CLaserOdometry2DNode::resetClockHistory(double stamp)
 }
 
 
-// The executor must remain free to receive odometry and TF while we wait.
+// Never block here: the executor must stay free to receive odometry and TF.
 void CLaserOdometry2DNode::drainPendingScans()
 {
   while (GT_pose_initialized && !pending_scans.empty())
   {
     const auto scan = pending_scans.front();
     const double stamp = rclcpp::Time(scan->header.stamp).seconds();
-    // Scans from before a new odometry origin run without a prior. Across a
-    // longer gap that match could settle metres off, so resume from the held pose.
     const bool before_origin = odom_restarted && stamp < odom_prior_buf.front().t;
     if (odom_restarted && stamp - rf2o_ref.last_odom_time.seconds() > 0.5)
     {
@@ -288,10 +249,7 @@ void CLaserOdometry2DNode::drainPendingScans()
       pending_scans.pop_front();
       continue;
     }
-    // Once initialized, waiting ends after 1 s of newer scans, so a stalled
-    // /odom or TF stream degrades as before instead of stopping rf2o.
-    // Sim startup stalls both for ~0.6 s; giving up sooner seeds the next
-    // match with a bad constant-velocity guess.
+    // Waiting under 1 s seeds a bad guess: sim startup stalls /odom and TF for about 0.6 s.
     const bool overdue = rf2o_ref.is_initialized() &&
         (rclcpp::Time(pending_scans.back()->header.stamp) -
          rclcpp::Time(scan->header.stamp)).seconds() > 1.0;
@@ -302,12 +260,11 @@ void CLaserOdometry2DNode::drainPendingScans()
       if (!odom_prior_buf.empty() && stamp < odom_prior_buf.front().t)
       {
         pending_scans.pop_front();
-        continue;  // History cannot grow backwards to cover this scan.
+        continue;
       }
       if (!overdue)
         return;
     }
-    // No timeout here: callbacks must run to supply the missing transform.
     if (!overdue && !buffer_->canTransform(base_frame_id, scan->header.frame_id,
                                            tf2_ros::fromMsg(scan->header.stamp) +
                                            std::chrono::nanoseconds(static_cast<int64_t>(
@@ -317,10 +274,7 @@ void CLaserOdometry2DNode::drainPendingScans()
     if (!setLaserPoseFromTf(overdue) && !overdue)
       return;
     pending_scans.pop_front();
-    rf2o_ref.current_scan_time = scan->header.stamp;  // Also stamps a skipped scan's grade.
-    // A stale extrinsic hides how far a panning head turned, and matching or
-    // seeding across that swing reads it as translation. Skip the scan like a
-    // dropped one: the next fresh scan matches across the gap.
+    rf2o_ref.current_scan_time = scan->header.stamp;  // also stamps a skipped scan's grade
     if (extrinsic_stale && confidence_enabled)
     {
       last_scan_stamp = rf2o_ref.last_odom_time;
@@ -331,7 +285,6 @@ void CLaserOdometry2DNode::drainPendingScans()
     if (rf2o_ref.first_laser_scan)
     {
       auto pose = initial_robot_pose.pose.pose;
-      // Topic origins seed only the first initialization; rewinds keep odom continuous.
       if (pose_initialized_once)
       {
         pose.position.x = rf2o_ref.robot_pose_.translation().x();
@@ -371,12 +324,6 @@ void CLaserOdometry2DNode::drainPendingScans()
 }
 
 
-/**
- * Sets rf2o's laser->base_frame_id extrinsic from TF at the scan's stamp.
- * With allow_latest, falls back to the latest transform, stale if more than
- * max_extrinsic_age from the scan. Returns false, keeping the last
- * known-good transform, if no lookup succeeds.
- */
 bool CLaserOdometry2DNode::setLaserPoseFromTf(bool allow_latest)
 {
   geometry_msgs::msg::TransformStamped tf_laser;
@@ -428,18 +375,12 @@ bool CLaserOdometry2DNode::setLaserPoseFromTf(bool allow_latest)
   laser_tf.translation()(1) = t[1];
   laser_tf.translation()(2) = t[2];
 
-  // Sets this transform in rf2o
   rf2o_ref.setLaserPose(laser_tf);
 
   return true;
 }
 
 
-/**
- * Warns when the gap to the previous scan's stamp exceeds 1.5 scan periods,
- * i.e. a scan was lost upstream or dropped from the full subscription queue.
- * The period is the scan's scan_time, or the smallest gap seen if that is 0.
-*/
 void CLaserOdometry2DNode::warnOnSkippedScan()
 {
   const rclcpp::Time stamp(last_scan.header.stamp);
@@ -458,18 +399,11 @@ void CLaserOdometry2DNode::warnOnSkippedScan()
 }
 
 
-/**
- * Estimate the odometry from last_scan against the previous scan, grade the
- * match, and publish it. With confidence_enabled, a failed match advances
- * the pose by wheel odometry's increment instead (or publishes nothing if
- * there is none) and every match's covariance follows its tier.
-*/
 void CLaserOdometry2DNode::process()
 {
   if (!rf2o_ref.is_initialized())
     return;
 
-  // Replace the constant-velocity guess with measured motion, if any.
   const MatrixS31 previous_prior = rf2o_ref.kai_loc_old_;
   const IncrementCov previous_covariance = rf2o_ref.cov_odo;
   has_odom_prior = !odom_prior_topic.empty() && setOdomPrior();
@@ -480,7 +414,6 @@ void CLaserOdometry2DNode::process()
   const bool solved = rf2o_ref.odometryCalculation(last_scan, ref ? &ref->scan : nullptr);
   const MatchQuality &q = rf2o_ref.getMatchQuality();
 
-  // Per-axis std-dev and axes of the match's x/y covariance, laser frame.
   Eigen::Matrix2d cov_xy = q.cov.topLeftCorner<2, 2>().cast<double>();
   Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> eig(cov_xy);
   const Eigen::Vector2d sigma = eig.eigenvalues().cwiseMax(0.0).cwiseSqrt();
@@ -498,8 +431,6 @@ void CLaserOdometry2DNode::process()
     recovery_step = failed_extra / std::max(recovery_matches, 1);
     if (has_odom_prior)
     {
-      // Discard the match (IMPLAUSIBLE_SPEED left the pose untouched too)
-      // and carry the pose on wheel odometry across this scan.
       if (rf2o_ref.deadReckon(odom_prior_increment))
         increment = "odom";
     }
@@ -513,8 +444,6 @@ void CLaserOdometry2DNode::process()
   {
     if (reference_scans && tier == Tier::FAILED)
       references.clear();
-    // Keep the pyramid, pose, head reference and wheel reference coherent.
-    // The next attempt spans the entire unaccepted interval.
     rf2o_ref.discardScan();
     rf2o_ref.kai_loc_old_ = previous_prior;
     rf2o_ref.cov_odo = previous_covariance;
@@ -528,9 +457,6 @@ void CLaserOdometry2DNode::process()
   if (reference_scans)
     updateReferences(tier, ref);
 
-  // Position covariance in odom_frame_id: the floor, plus the tier's
-  // inflation along each weak axis of the match, rotated out of the laser
-  // frame through the previous laser pose.
   Eigen::Matrix2d cov = Eigen::Matrix2d::Identity() * position_covariance;
   if (confidence_enabled)
   {
@@ -557,7 +483,6 @@ void CLaserOdometry2DNode::process()
 }
 
 
-/** Per-axis std-dev of a match's x/y covariance, laser frame. */
 Eigen::Vector2d CLaserOdometry2DNode::matchSigma(const MatchQuality &q)
 {
   const Eigen::Matrix2d cov = q.cov.topLeftCorner<2, 2>().cast<double>();
@@ -565,11 +490,7 @@ Eigen::Vector2d CLaserOdometry2DNode::matchSigma(const MatchQuality &q)
 }
 
 
-/**
- * Grade a match from the matcher's own evidence; /odom is never compared
- * against, so wheel slip can't lower confidence. reason names every
- * threshold crossed.
- */
+// Never compare against /odom here: slipping wheels would lower confidence.
 CLaserOdometry2DNode::Tier CLaserOdometry2DNode::classify(
     bool solved, const MatchQuality &q, const Eigen::Vector2d &sigma, std::string &reason) const
 {
@@ -586,7 +507,7 @@ CLaserOdometry2DNode::Tier CLaserOdometry2DNode::classify(
   }
   if (max_speed > 0.0 && q.speed > std::max(max_speed, max_good_speed))
   {
-    reason = "implausible_speed";  // likewise
+    reason = "implausible_speed";
     return Tier::FAILED;
   }
 
@@ -608,10 +529,6 @@ CLaserOdometry2DNode::Tier CLaserOdometry2DNode::classify(
 }
 
 
-/**
- * One DiagnosticArray per scan on <odom_topic>/quality, stamped with the
- * scan's stamp: the tier as the status level, the signals as values.
- */
 void CLaserOdometry2DNode::publishQuality(Tier tier, const std::string &reason,
     const MatchQuality &q, const Eigen::Vector2d &sigma, const char *increment)
 {
@@ -672,9 +589,9 @@ void CLaserOdometry2DNode::odomPriorCallBack(const nav_msgs::msg::Odometry::Shar
   if (!odom_prior_buf.empty())
   {
     if (s.t == odom_prior_buf.back().t)
-      return;  // duplicate stamp
+      return;
     if (s.t < odom_prior_buf.back().t)
-      return;  // Reject reordered data without changing the reference history.
+      return;
     if (reject_odom_steps && odomStepped(odom_prior_buf.back(), s))
     {
       RF2O_WARN(warnings, get_logger(), "odom_step", "%s stepped %.2f m in %.3f s, not motion; "
@@ -695,11 +612,6 @@ void CLaserOdometry2DNode::odomPriorCallBack(const nav_msgs::msg::Odometry::Shar
 }
 
 
-/**
- * Whether going from a to b is a new odometry origin, not motion: a restart at
- * zero after a silence, or more than the reported speed and the tyres' grip
- * can cover. See README.md.
- */
 bool CLaserOdometry2DNode::odomStepped(const OdomSample &a, const OdomSample &b)
 {
   constexpr double max_hold = 0.5;    // s the MCB may send one position as live
@@ -712,9 +624,6 @@ bool CLaserOdometry2DNode::odomStepped(const OdomSample &a, const OdomSample &b)
 }
 
 
-/**
- * Odom pose at time t, linearly interpolated only within covered history.
- */
 bool CLaserOdometry2DNode::odomPriorAt(double t, OdomSample &out) const
 {
   if (odom_prior_buf.empty() || t < odom_prior_buf.front().t ||
@@ -739,12 +648,6 @@ bool CLaserOdometry2DNode::odomPriorAt(double t, OdomSample &out) const
 }
 
 
-/**
- * Set rf2o's velocity prior to the odom motion between the last matched
- * scan and this one, as a per-scan increment in the previous laser frame,
- * including the head's swing between the two scans' extrinsics.
- * Leaves the constant-velocity prior in place if odom doesn't cover both.
- */
 bool CLaserOdometry2DNode::setOdomPrior()
 {
   OdomSample p0 = matched_prior, p1;
@@ -761,7 +664,6 @@ bool CLaserOdometry2DNode::setOdomPrior()
   }
   RCLCPP_INFO_ONCE(get_logger(), "Seeding scan matches from %s", odom_prior_topic.c_str());
 
-  // Robot increment in the previous robot frame, then into the laser frame.
   const double c = std::cos(p0.yaw), s = std::sin(p0.yaw);
   const double dx = p1.x - p0.x, dy = p1.y - p0.y;
   Pose3d robot_inc = Pose3d::Identity();
@@ -780,12 +682,6 @@ bool CLaserOdometry2DNode::setOdomPrior()
 }
 
 
-/**
- * Whether odom has stayed within reference_still_distance for
- * reference_still_time. Odom moving, or missing, drops every reference, so
- * a driving robot matches scan to scan. Odom only picks what to match
- * against; the match still measures a shove with the wheels held.
- */
 bool CLaserOdometry2DNode::parked()
 {
   const double t = rf2o_ref.current_scan_time.seconds();
@@ -807,10 +703,6 @@ bool CLaserOdometry2DNode::parked()
 }
 
 
-/**
- * One anchor per park; the matcher prewarps the stamped head offset before
- * solving residual robot motion. No independent head-angle chains exist.
- */
 const CLaserOdometry2DNode::Reference *CLaserOdometry2DNode::findReference() const
 {
   if (references.empty() || rf2o_ref.current_scan_time.seconds() -
@@ -820,10 +712,6 @@ const CLaserOdometry2DNode::Reference *CLaserOdometry2DNode::findReference() con
 }
 
 
-/**
- * Seed the match with odom's motion since the reference, through the
- * extrinsics at both stamps, as setOdomPrior() does for the previous scan.
- */
 bool CLaserOdometry2DNode::seedFromReference(const Reference &ref)
 {
   OdomSample p1;
@@ -847,10 +735,6 @@ bool CLaserOdometry2DNode::seedFromReference(const Reference &ref)
 }
 
 
-/**
- * Drop weak, moved or expired anchors. Refresh from a good anchored scan
- * before expiry, so a new anchor inherits the current accepted frame.
- */
 void CLaserOdometry2DNode::updateReferences(Tier tier, const Reference *used)
 {
   if (tier != Tier::GOOD)
@@ -860,8 +744,6 @@ void CLaserOdometry2DNode::updateReferences(Tier tier, const Reference *used)
   }
   const Eigen::Vector2d xy = rf2o_ref.robot_pose_.translation().head<2>();
   const double t = rf2o_ref.current_scan_time.seconds();
-  // Refresh while still anchored; an interruption past the deadline cannot
-  // use an expired scan to publish one last biased pose.
   const bool refresh = extrinsic_age == 0.0 && used &&
       t - used->scan.stamp.seconds() >= 0.9 * reference_max_age;
   references.erase(std::remove_if(references.begin(), references.end(),
@@ -931,20 +813,7 @@ void CLaserOdometry2DNode::publish(const Eigen::Matrix2d &position_cov)
   odom.twist.twist.linear.y = rf2o_ref.lat_speed;
   odom.twist.twist.angular.z = rf2o_ref.ang_speed;   //angular speed
 
-  // Report real measurement uncertainty. Both covariance matrices are 6x6
-  // row-major over (x, y, z, roll, pitch, yaw), so the variance for each
-  // axis sits on the diagonal at index 7*i.
-  //
-  // Leaving these all-zero (the default-constructed state, and what this
-  // node did previously) is not neutral: a variance of exactly zero reads
-  // as "infinitely certain" to a Kalman filter, so a consumer such as
-  // robot_localization's ekf_node has no basis on which to weigh this
-  // estimate against any other source.
-  //
-  // This is a planar scan matcher, so only x/y/yaw are actually observed.
-  // The unobserved z/roll/pitch axes get a large variance rather than zero
-  // so that a consumer configured to fuse them treats them as
-  // uninformative instead of perfectly known.
+  // Zero would read as infinitely certain to the EKF.
   const double UNOBSERVED = 1e6;
   odom.pose.covariance[0]  = position_cov(0, 0);    // x
   odom.pose.covariance[1]  = position_cov(0, 1);
@@ -992,7 +861,6 @@ void CLaserOdometry2DNode::publish(const Eigen::Matrix2d &position_cov)
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
-  // Scan-driven: LaserCallBack does all the work, so there is no loop rate.
   rclcpp::spin(std::make_shared<rf2o::CLaserOdometry2DNode>());
   rclcpp::shutdown();
 

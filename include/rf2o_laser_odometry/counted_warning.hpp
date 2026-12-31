@@ -30,7 +30,7 @@ public:
   };
   std::map<std::string, Event> events;
 };
-}  // namespace rf2o
+}
 
 // Literal concatenation preserves printf checking at each call site.
 #define RF2O_WARN(counter, logger, id, format, ...) \

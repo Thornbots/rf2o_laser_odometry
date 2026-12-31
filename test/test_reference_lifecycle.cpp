@@ -102,4 +102,4 @@ TEST_F(Startup, AnchorSeedRequiresFiniteCoveredPrior)
   EXPECT_TRUE(node->seedFromReference(ref));
 }
 
-}  // namespace
+}

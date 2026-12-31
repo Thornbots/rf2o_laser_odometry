@@ -6,8 +6,6 @@
 #include <string>
 #include <limits>
 
-// An MCB reboot restarts raw odometry at zero. rf2o must not take that as motion,
-// and must produce exactly the same poses as before for everything else.
 namespace
 {
 using rf2o_test::Startup;
@@ -18,9 +16,9 @@ struct Drive
   double end = 5.0;                                            // s
   std::function<double(double)> x = [](double) {return 0.0;};  // true position, m
   std::function<double(double)> v = [](double) {return 0.0;};  // reported speed, m/s
-  std::function<double(double)> raw;                           // raw odometry; default x
+  std::function<double(double)> raw;                           // raw odometry, m; default x
   std::function<double(double)> head = [](double) {return 0.0;};
-  std::function<double(double)> scan_head;                     // true head; default head
+  std::function<double(double)> scan_head;                     // true head, rad; default head
   std::function<bool(double)> silent = [](double) {return false;};  // no odometry or head TF
   std::function<double(double)> delay = [](double) {return 0.0;};   // odometry arrival, s
 };
@@ -28,7 +26,6 @@ struct Drive
 class OdomReset : public Startup
 {
 protected:
-  // A 12.6 x 8.2 m field with four obstacles, seen by a lidar 0.22 m off the head axis.
   void fieldScan(double t, double x, double head, bool blank = false)
   {
     static const double boxes[][4] = {{-4.6, 0.6, -3.4, 0.9}, {-1.2, -1.6, -0.9, -0.4},
@@ -64,13 +61,11 @@ protected:
     node->LaserCallBack(msg);
   }
 
-  // 90 Hz odometry with the head TF, as from the MCB, and 10 Hz scans. Returns every
-  // stamp, x, y; error is the last one's distance from the truth.
   std::vector<double> drive(const Drive & d, bool reject, double * error = nullptr)
   {
     SetUp();
     referencesOn();
-    if (!reject) node->reject_odom_steps = false;  // On by default.
+    if (!reject) node->reject_odom_steps = false;
     std::multimap<double, std::function<void()>> events;
     for (int k = 0; k <= std::lround(d.end * 90); ++k)
     {
@@ -115,7 +110,6 @@ protected:
   uint64_t steps() {return node->warnings.events["odom_step"].count;}
 };
 
-// Raw odometry `from` m from its origin restarts at zero after `silence` s.
 Drive reboot(double speed, double from, double silence)
 {
   Drive d;
@@ -145,7 +139,7 @@ TEST_F(OdomReset, ParkedRebootHoldsThePose)
         from, silence, before, after);
       worst_before = std::max(worst_before, before);
     }
-  EXPECT_GT(worst_before, 1.0);  // The stream does reproduce the fault.
+  EXPECT_GT(worst_before, 1.0);
 }
 
 TEST_F(OdomReset, MovingRebootLosesOnlyTheUnseenMotion)
@@ -156,7 +150,6 @@ TEST_F(OdomReset, MovingRebootLosesOnlyTheUnseenMotion)
       drive(reboot(speed, from, silence), false, &before);
       drive(reboot(speed, from, silence), true, &after);
       EXPECT_EQ(steps(), 1u) << speed << " " << from << " " << silence;
-      // The last 1 s of scans waits for odometry; older ones ran out of head TF.
       EXPECT_LT(after, speed * std::max(0.0, silence - 1.0) + 0.05)
         << speed << " " << from << " " << silence;
       std::printf("%.0f m/s from %4.1f m silent %.2f s: error off %.3f on %.3f m\n",
@@ -168,7 +161,7 @@ TEST_F(OdomReset, MovingRebootLosesOnlyTheUnseenMotion)
       compare(2.0, from, silence);
   for (double from : {2.0, 5.0})
     compare(1.0, from, 3.5);
-  EXPECT_GT(worst_before, 3.0);  // The stream does reproduce the fault.
+  EXPECT_GT(worst_before, 3.0);
 }
 
 TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
@@ -176,7 +169,6 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
   std::map<std::string, Drive> drives;
   drives["parked"];
   Drive & fast = drives["accelerating to 5.25 m/s through raw zero"];
-  // 6 m/s^2 to 5.25 m/s and back, crossing zero at speed.
   fast.x = [](double t) {return -4.0 * std::cos(1.3125 * t);};
   fast.v = [](double t) {return std::abs(5.25 * std::sin(1.3125 * t));};
   Drive & held = drives["pods refreshed every 260 ms"] = fast;
@@ -201,7 +193,6 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
   outage.v = [](double) {return 2.0;};
   outage.silent = [](double t) {return t > 0.7 && t < 2.2;};
 
-  // A parked robot hit at 3 m/s slides 0.5 m; the pods see it 260 ms late.
   const auto slide = [](double t) {
       const double u = std::clamp(t - 1.0, 0.0, 3.0 / 8.83);
       return 3.0 * u - 8.83 * u * u / 2.0;
@@ -214,7 +205,7 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
       return u < 0.0 ? 0.0 : std::max(0.0, 3.0 - 8.83 * u);
     };
   Drive & hit = drives["collision reversing 5.25 m/s"];
-  hit.end = 2.3;  // stays inside the field
+  hit.end = 2.3;
   hit.x = [](double t) {return -4.0 + 5.25 * (t < 1.0 ? t : 2.0 - t);};
   hit.v = [](double) {return 5.25;};
   Drive & slip = drives["odometry reading half the motion"] = fast;
@@ -223,7 +214,6 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
   Drive & wobble = drives["position wobbling with a 12 rad/s chassis spin"];
   wobble.raw = [](double t) {return 0.03 * std::sin(12.0 * t);};
   wobble.v = [](double t) {return std::abs(0.36 * std::cos(12.0 * t));};
-  // Sim start stalls /odom about 0.6 s while the robot sits at its boot origin.
   drives["0.8 s stall at sim start"].silent = [](double t) {return t > 0.1 && t < 0.9;};
   Drive & home = drives["back to the boot origin across a 0.45 s gap"];
   home.end = 3.0;
@@ -237,13 +227,12 @@ TEST_F(OdomReset, OrdinaryStreamsAreUnchanged)
     const auto after = drive(d, true);
     EXPECT_EQ(steps(), 0u) << name;
     EXPECT_GT(after.size(), 60u) << name;
-    EXPECT_EQ(before, after) << name;  // Bit for bit.
+    EXPECT_EQ(before, after) << name;
   }
 }
 
 TEST_F(OdomReset, FrozenPodsCatchingUpAreNotMotion)
 {
-  // The pods freeze for 2 s at 2 m/s while the scans keep tracking, then jump 4 m.
   Drive d = reboot(2.0, 0.0, 0.0);
   d.end = 4.0;
   d.silent = [](double) {return false;};
@@ -258,7 +247,6 @@ TEST_F(OdomReset, PublishesAgainAndSurvivesABlankScan)
   const auto poses = drive(d, true);
   EXPECT_NEAR(poses[poses.size() - 3], 1.0 + d.end, 0.2);
   EXPECT_TRUE(node->have_matched_prior);
-  // Another restart, whose first scan after the gap has no returns.
   const auto pose = node->rf2o_ref.robot_pose_;
   const double t = 1.0 + d.end;
   odom(t + 0.02, 0.4);
@@ -273,7 +261,6 @@ TEST_F(OdomReset, PublishesAgainAndSurvivesABlankScan)
 
 TEST_F(OdomReset, HeadAngleRestartingTooStaysBounded)
 {
-  // The reported head yaw also restarts, 1.57 rad off, with the head still.
   for (double silence : {0.3, 1.5, 3.5})
   {
     Drive d = reboot(0.0, 5.0, silence);
@@ -287,4 +274,4 @@ TEST_F(OdomReset, HeadAngleRestartingTooStaysBounded)
     std::printf("head jump, silent %.1f s: error off %.3f on %.3f m\n", silence, before, after);
   }
 }
-}  // namespace
+}

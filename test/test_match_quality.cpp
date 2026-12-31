@@ -1,6 +1,4 @@
-// Match grading and deadReckon() in CLaserOdometry2D, on synthetic scans
-// of a square room seen from its centre. Scans carry +-5 mm noise: with
-// none, every range derivative is zero and rf2o's weights go NaN.
+// Scans need noise: identical noiseless ones give zero range derivatives and NaN weights.
 
 #include <gtest/gtest.h>
 
@@ -43,7 +41,6 @@ sensor_msgs::msg::LaserScan roomScan(double t, double keep_fraction = 1.0)
   return s;
 }
 
-// roomScan() seen from a lidar at (x, y), turned by yaw, in the room's frame.
 sensor_msgs::msg::LaserScan roomScanFrom(double t, double x, double y, double yaw)
 {
   auto s = roomScan(t);
@@ -62,12 +59,7 @@ sensor_msgs::msg::LaserScan roomScanFrom(double t, double x, double y, double ya
   return s;
 }
 
-// The sentry's RPLIDAR A2M8 scan as the driver publishes it with
-// angle_compensate:=true (2026-10-18 robot capture): 720 beams from -pi to +pi
-// inclusive (increment 2pi/719), range_min 0.05, ~40% scattered no-returns
-// (+inf). Seen from (px, 0) in a square room; the mask depends on beam index
-// only, in runs of `run` beams like the open-air and glazing losses on the
-// real field.
+// The A2M8 grid as the driver publishes it: -pi to +pi inclusive, about 40% no-returns.
 sensor_msgs::msg::LaserScan realFormatScan(double t, double px = 0.0, int run = 12)
 {
   sensor_msgs::msg::LaserScan s;
@@ -107,7 +99,6 @@ protected:
   void SetUp() override
   {
     rf2o = std::make_unique<CLaserOdometry2D>();
-    // An offset, turned lidar, so the laser/robot frame change is exercised.
     Pose3d extrinsic = Pose3d::Identity();
     extrinsic.translation() << 0.1, -0.05, 0.3;
     extrinsic.linear() = rf2o::matrixYaw(0.4);
@@ -207,7 +198,6 @@ TEST_F(MatchQualityTest, FailedScanStillDefinesTimestampAndPyramidReference)
       EXPECT_TRUE(rf2o->range_old[i].isApprox(old_history[i], 0.f));
     }
   }
-  // The blank reference consumes the next scan; the following pair recovers.
   EXPECT_FALSE(match(roomScan(0.5)));
   EXPECT_TRUE(match(roomScan(0.6)));
 }
@@ -287,7 +277,6 @@ TEST_F(MatchQualityTest, NumericalFailureKeepsPoseAndRecoversThroughDeadReckonin
   EXPECT_TRUE(rf2o->getPose().isApprox(pose));
   EXPECT_TRUE(rf2o->getIncrement().isApprox(increment));
   EXPECT_EQ(rf2o->last_odom_time, time);
-  // As in the node, advance the pose to the failed scan's retained reference.
   rf2o->deadReckon(Pose3d::Identity());
   EXPECT_TRUE(rf2o->getPose().isApprox(pose));
   EXPECT_EQ(rf2o->last_odom_time, rf2o->current_scan_time);
@@ -352,8 +341,6 @@ TEST_F(MatchQualityTest, DeadReckonMovesTheRobotByTheIncrement)
   EXPECT_EQ(rf2o->last_odom_time, rf2o->current_scan_time);
 }
 
-// A head-mounted lidar swings about the robot's z axis without the robot
-// moving: rotate the fixture's extrinsic about the robot origin.
 Pose3d swungExtrinsic(const Pose3d &extrinsic, double swing)
 {
   Pose3d turn = Pose3d::Identity();
@@ -371,7 +358,7 @@ TEST_F(MatchQualityTest, DiscardedMovingHeadScanPreservesFullMatchInterval)
   rf2o->setLaserPose(swungExtrinsic(extrinsic, 0.1));
   EXPECT_FALSE(match(roomScan(0.3, 0.0)));
   rf2o->discardScan();
-  rf2o->discardScan();  // Idempotent; never swap the rejected scan back in.
+  rf2o->discardScan();  // idempotent
   EXPECT_EQ(rf2o->last_odom_time, stamp);
   EXPECT_TRUE(rf2o->getPose().isApprox(before));
   for (size_t i = 0; i < history.size(); ++i)
@@ -381,7 +368,6 @@ TEST_F(MatchQualityTest, DiscardedMovingHeadScanPreservesFullMatchInterval)
   motion.translation() << 0.04, 0.01, 0.0;
   const Pose3d lidar = extrinsic.inverse() * motion * head;
   rf2o->setLaserPose(head);
-  // No wheel seed: recover by matching directly to the retained scan.
   ASSERT_TRUE(match(roomScanFrom(1.5, lidar.translation().x(), lidar.translation().y(),
                                 rf2o::getYaw(lidar.rotation()))));
   const auto moved = rf2o->getPose().translation() - before.translation();
@@ -404,13 +390,10 @@ TEST_F(MatchQualityTest, DeadReckonCarriesAHeadSwing)
   EXPECT_NEAR(moved.y(), 0.1, 1e-4);
 }
 
-// Seeded as the node's odom prior seeds a parked robot, a fast head swing
-// (0.3 rad in one scan) must not read as speed or move the robot.
 TEST_F(MatchQualityTest, SeededHeadSwingIsNeitherSpeedNorMotion)
 {
   rf2o->fixed_heading = true;
   const Pose3d before = rf2o->getPose();
-  // The fixture's scans put the lidar at the room centre, facing +x.
   const Pose3d extrinsic = rf2o->laser_pose_on_robot_;
   const Pose3d swung = swungExtrinsic(extrinsic, 0.3);
   const Pose3d lidar = extrinsic.inverse() * swung;
@@ -425,8 +408,6 @@ TEST_F(MatchQualityTest, SeededHeadSwingIsNeitherSpeedNorMotion)
   EXPECT_LT(moved.head<2>().norm(), 0.005) << moved.transpose();
 }
 
-// Matched against one reference, a parked lidar's pose is that match's
-// error alone; it does not integrate scan to scan.
 TEST_F(MatchQualityTest, StationaryScansAgainstAReferenceStayPut)
 {
   ASSERT_TRUE(match(roomScan(0.2)));
@@ -443,7 +424,6 @@ TEST_F(MatchQualityTest, StationaryScansAgainstAReferenceStayPut)
   EXPECT_EQ(rf2o->last_odom_time, rclcpp::Time(int64_t{19900000000}, RCL_ROS_TIME));
 }
 
-// Moved since the reference, the match measures the whole move from it.
 TEST_F(MatchQualityTest, ReferenceMatchMeasuresFromTheReference)
 {
   const rf2o::ReferenceScan ref = rf2o->currentReference();
@@ -456,8 +436,6 @@ TEST_F(MatchQualityTest, ReferenceMatchMeasuresFromTheReference)
   EXPECT_NEAR(moved.head<2>().norm(), 0.03, 0.005) << moved.transpose();
 }
 
-// The constant-velocity prior a scan without odom falls back on stays one
-// scan's motion after a match that spans two scans from its reference.
 TEST_F(MatchQualityTest, ReferenceMatchLeavesAPerScanPrior)
 {
   const rf2o::ReferenceScan ref = rf2o->currentReference();
@@ -523,7 +501,6 @@ TEST_F(MatchQualityTest, OldAnchorCannotDiluteSuddenFalseAlignmentSpeed)
   auto anchor = rf2o->currentReference();
   ASSERT_TRUE(match(roomScan(60.0)));
   const auto accepted = rf2o->currentReference();
-  // An aliased object gives a perfect local alignment at a false world pose.
   anchor.laser_pose.translation().x() += 0.8;
   rf2o->max_speed = 6.0;
   EXPECT_FALSE(rf2o->odometryCalculation(roomScan(60.05), &anchor));
@@ -564,7 +541,6 @@ TEST(RealFormatScan, InitializesAndMatchesTranslation)
   rclcpp::init(0, nullptr);
   {
     CLaserOdometry2D rf2o;
-    // Same offset, turned lidar as the fixture above.
     Pose3d extrinsic = Pose3d::Identity();
     extrinsic.translation() << 0.1, -0.05, 0.3;
     extrinsic.linear() = rf2o::matrixYaw(0.4);
@@ -584,19 +560,17 @@ TEST(RealFormatScan, InitializesAndMatchesTranslation)
     EXPECT_EQ(still.failure, MatchQuality::Failure::NONE);
     EXPECT_TRUE(still.finest_level_solved);
     EXPECT_LT(still.speed, 0.05);
-    // About 60% of beams return; ~40% are +inf.
     EXPECT_GT(static_cast<double>(still.valid_points) / still.points, 0.5);
     EXPECT_LT(static_cast<double>(still.valid_points) / still.points, 0.7);
 
     const Pose3d before = rf2o.getPose();
-    ASSERT_TRUE(match(realFormatScan(0.3, 0.05)));  // lidar moved +0.05 m in x
+    ASSERT_TRUE(match(realFormatScan(0.3, 0.05)));
     EXPECT_EQ(rf2o.getMatchQuality().failure, MatchQuality::Failure::NONE);
     const Eigen::Vector3d moved = rf2o.getPose().translation() - before.translation();
-    // Robot-frame displacement: the lidar's +x, turned by its 0.4 rad yaw.
     EXPECT_NEAR(moved.x(), 0.05 * std::cos(0.4), 0.01);
     EXPECT_NEAR(moved.y(), 0.05 * std::sin(0.4), 0.01);
   }
   rclcpp::shutdown();
 }
 
-}  // namespace
+}

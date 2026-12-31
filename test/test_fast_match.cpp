@@ -1,4 +1,3 @@
-// max_good_speed: a match over max_speed counts only if it grades good.
 #include "startup_fixture.hpp"
 
 namespace rf2o_test
@@ -6,7 +5,6 @@ namespace rf2o_test
 class FastMatch : public Startup
 {
 protected:
-  // Parked, then shoved 0.4 m within one 50 ms scan (8 m/s) that the wheels miss.
   double shovedX(double max_good_speed, double min_valid_fraction = 0.5)
   {
     rclcpp::NodeOptions options;
@@ -32,4 +30,4 @@ TEST_F(FastMatch, GoodMatchIsKept) {EXPECT_NEAR(shovedX(12.0), 0.4, 0.03);}
 TEST_F(FastMatch, DegradedMatchIsRejected) {EXPECT_NEAR(shovedX(12.0, 1.1), 0.0, 0.02);}
 
 TEST_F(FastMatch, TooFastIsRejected) {EXPECT_NEAR(shovedX(7.0), 0.0, 0.02);}
-}  // namespace rf2o_test
+}
